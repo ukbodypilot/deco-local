@@ -226,7 +226,8 @@ def list_writes() -> list[dict]:
 @_full
 def write_router_setting(name: str, params: dict, allow_unverified: bool = False) -> dict:
     """Write a setting (see list_writes). Pass the whole object as read from the matching read, with
-    your change made (e.g. read led_schedule, flip enable_night_mode, send it to led_set). Refuses
+    your change made (e.g. read led_schedule, flip enable_night_mode, send it to led_set). Where a
+    write's note gives a params shape (the reservation writes), send exactly that instead. Refuses
     unverified writes unless allow_unverified=True -- ask the user first. Returns the read-back
     (`after`); report that, not just success. The router then locks for ~60-90 s."""
     if name not in tmp.WRITE:

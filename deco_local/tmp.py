@@ -108,21 +108,25 @@ SENSITIVE_READ_FIELDS: dict[str, tuple[str, ...]] = {
     "internet_backup": ("password",),  # hotspot_list[].password, base64 but still the password
 }
 
-# name -> Op(opcode, verified, note). "verified" = proven live on an X55
-# (firmware 1.11.1) with a before/after read-back; "upstream-confirmed" = seen
+# name -> Op(opcode, verified, note). "verified" = proven live with a
+# before/after read-back, on an X55 (firmware 1.11.1) unless the entry says otherwise; "upstream-confirmed" = seen
 # in real app captures by pydeco-tmp, not re-tested here; the rest follow the
 # opcode-numbering pattern only and nobody has confirmed what they do.
 WRITE: dict[str, Op] = {
     # -- verified live --
     "led_set": Op(0x401B, True, "toggled enable_night_mode true/false, read-back confirmed"),
+    # Reservations: proven on an X10 (hw 1.0, firmware 1.4.0) by @hakunokina, issue #1. The two take
+    # different shapes: remove wants bare MAC strings, and any list of objects gets error_code=1.
+    "reservation_add": Op(0x40C1, True, 'read-back confirmed on an X10; params '
+                          '{"reservation_list": [{"ip": "192.168.68.50", "mac": "AA-BB-CC-DD-EE-FF"}]}'),
+    "reservation_remove": Op(0x40C3, True, 'read-back confirmed on an X10; params are bare MACs, dash-separated: '
+                             '{"reservation_list": ["AA-BB-CC-DD-EE-FF"]}'),
 
     # -- README "confirmed" list (observed in real app captures upstream;
     #    not independently re-verified here) --
     "upnp_set": Op(0x424B, False, "upstream-confirmed, not re-tested here"),
     "doh_set": Op(0x43D1, False, "upstream-confirmed, not re-tested here"),
-    "reservation_add": Op(0x40C1, False, "upstream-confirmed, not re-tested here"),
     "reservation_modify": Op(0x40C2, False, "upstream-confirmed, not re-tested here"),
-    "reservation_remove": Op(0x40C3, False, "upstream-confirmed, not re-tested here"),
     "ddns_set": Op(0x40D1, False, "upstream-confirmed; touches DDNS, test carefully"),
     "internet_backup_set": Op(0x43E1, False, "upstream-confirmed; can affect WAN failover"),
     "ipv6_set": Op(0x4007, False, "upstream-confirmed; can affect WAN connectivity"),

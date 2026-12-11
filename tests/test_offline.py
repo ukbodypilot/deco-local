@@ -31,6 +31,15 @@ def test_tiers():
     assert tmp.WRITE["homeshield_features_set"].tier == "noop"
 
 
+def test_reservation_writes_are_verified_and_documented():
+    """Issue #1: remove takes bare MACs, add takes objects. The note is what MCP callers see."""
+    for name in ("reservation_add", "reservation_remove"):
+        assert tmp.WRITE[name].tier == "verified"
+    assert '{"reservation_list": [{"ip": ' in tmp.WRITE["reservation_add"].note
+    assert '{"reservation_list": ["AA-' in tmp.WRITE["reservation_remove"].note
+    assert tmp.WRITE["reservation_modify"].tier == "upstream"
+
+
 def test_settings_point_at_real_ops():
     for name, s in tmp.SETTINGS.items():
         assert s.read in tmp.READ, name

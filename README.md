@@ -33,9 +33,11 @@ Claude:  (mesh_overview) One node is: "Attic", an M5 hanging off "Hallway" over 
 ## Tested on
 
 - Deco **X55** (hardware 1.0, firmware 1.11.1) as the main router, with **M5** satellites.
+- Deco **X10** (hardware 1.0, firmware 1.4.0), three nodes in router mode: reads and DHCP reservation
+  writes, reported by [@hakunokina](https://github.com/hakunokina).
 
 The control port is on the *main* Deco only; it reports the whole mesh. Other Deco models very likely
-speak the same protocol (the app is the same), but they haven't been tried. If you try one, please open
+speak the same protocol (the app is the same), but those two are all we know of. If you try one, please open
 an issue with what worked.
 
 ## Credentials
@@ -147,8 +149,20 @@ The CLI only reads. Writes go through the library or the MCP server.
 
 ## Writes: what's known
 
-Only `led_set` is verified so far. 12 more are `upstream` (seen in app captures, including UPnP,
-DoH, DHCP reservations, DDNS, IPv6, WPS, 802.11r, DNS servers), one is a proven no-op, and the rest are
+Three are verified so far:
+
+| Write | Proven on | Params |
+|---|---|---|
+| `led_set` | X55, firmware 1.11.1 | the whole `led_schedule` object, changed |
+| `reservation_add` | X10, firmware 1.4.0 | `{"reservation_list": [{"ip": "192.168.68.50", "mac": "AA-BB-CC-DD-EE-FF"}]}` |
+| `reservation_remove` | X10, firmware 1.4.0 | `{"reservation_list": ["AA-BB-CC-DD-EE-FF"]}` |
+
+Note that `reservation_remove` takes bare MAC addresses, not objects; anything else is refused with
+`error_code=1`. Thanks to [@hakunokina](https://github.com/hakunokina) for working out and proving both
+reservation writes.
+
+10 more are `upstream` (seen in app captures, including UPnP, DoH, changing a DHCP reservation, DDNS,
+IPv6, WPS, 802.11r, DNS servers), one is a proven no-op, and the rest are
 guesses from the opcode numbering. Verifying one is simple and the most useful contribution: read the
 setting, write a harmless change, read it back, write the original back, and open an issue or PR
 moving it to verified, with your model and firmware. Avoid WAN-affecting ones (`ipv6_set`,
