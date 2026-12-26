@@ -1,4 +1,5 @@
-"""Read-only client for the Deco's local web interface (HTTP :80), the fallback when the TMP
+"""Read-only client for the Deco's local web interface (HTTP :80, or HTTPS
+where the router redirects there), the fallback when the TMP
 control port (20001, tmp.py) refuses connections.
 
 Why this exists: the Deco's TMP service has been seen to stay down for 45+ min after a node
@@ -20,6 +21,10 @@ whose code is not used here):
               "k=<key>&i=<iv>&h=<md5(admin+password)>&s=<seq + len(data)>"
      -> encrypted {"error_code":0,"result":{"stok":...}} plus a sysauth cookie
   4. POST /cgi-bin/luci/;stok=<stok>/<path>  same encryption; sign drops the k=&i= part
+Some firmware (X20, 1.4.0) answers plain HTTP with a 307 to https:// and a self-signed
+certificate. The client then moves to HTTPS on the same host, without checking the certificate: there is
+nothing to check it against, so this is no more proof of who answers than plain HTTP is.
+
 Only "read" operations are sent from here. Writes stay on TMP, where they're tiered and verified.
 
 Sessions are reused across runs (config.state_path("web_session-<host>.json"), mode 600: stok, sysauth cookie, AES
@@ -35,7 +40,9 @@ import http.cookiejar
 import json
 import os
 import secrets
+import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -66,14 +73,18 @@ def _rsa_hex(data: str, n_hex: str, e_hex: str) -> str:
 
 
 class DecoWeb:
-    def __init__(self, host: str, password: str, username: str = "admin", timeout: float = 20.0):
+    def __init__(self, host: str, password: str, username: str = "admin", timeout: float | None = None):
         self.base = f"http://{host}/cgi-bin/luci/;stok="
-        self.password, self.username, self.timeout = password, username, timeout
+        self.password, self.username = password, username
+        self.timeout = config.timeout(20.0) if timeout is None else timeout
         self._key = secrets.token_hex(8).encode()  # 16 ASCII chars, used directly as the AES key
         self._iv = secrets.token_hex(8).encode()
         self._hash = hashlib.md5((username + password).encode()).hexdigest()
         self._jar = http.cookiejar.CookieJar()
-        self._open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self._jar)).open
+        tls = ssl.create_default_context()
+        tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE  # self-signed on the router
+        self._open = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self._jar),
+                                                 urllib.request.HTTPSHandler(context=tls)).open
         self._stok = None
         self._seq = None
         self._sign_key = None
@@ -103,18 +114,33 @@ class DecoWeb:
         return "".join(_rsa_hex(s[i:i + 53], *self._sign_key) for i in range(0, len(s), 53))
 
     # ---------------------------------------------------------------- http
-    def _post(self, url: str, form: dict | None = None) -> dict:
+    def _post(self, url: str, form: dict | None = None, timeout: float | None = None) -> dict:
         body = urllib.parse.urlencode(form).encode() if form is not None else b""
         req = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": "application/json"})
         try:
-            with self._open(req, timeout=self.timeout) as r:
+            with self._open(req, timeout=timeout or self.timeout) as r:
                 return json.loads(r.read().decode("utf-8", "ignore"))
         except OSError as exc:
+            if isinstance(exc, urllib.error.HTTPError) and self._to_https(exc):
+                return self._post("https" + url.removeprefix("http"), form, timeout)
             raise DecoWebError(f"{url.split(';stok=')[-1].split('?')[0] or 'login'}: {exc}") from exc
 
-    def _encrypted(self, path: str, payload: dict, login: bool = False) -> dict:
+    def _to_https(self, exc: urllib.error.HTTPError) -> bool:
+        """Move to HTTPS if that is where this reply redirects. Only ever on the same host and only from
+        http to https, so a redirect can't send the login anywhere else (and it happens at most once)."""
+        if exc.code not in (301, 302, 307, 308) or not self.base.startswith("http://"):
+            return False
+        old = urllib.parse.urlsplit(self.base)
+        new = urllib.parse.urlsplit(urllib.parse.urljoin(self.base, exc.headers.get("Location") or ""))
+        if new.scheme != "https" or new.hostname != old.hostname or new.port not in (None, 443):
+            return False
+        self.base = "https" + self.base.removeprefix("http")
+        return True
+
+    def _encrypted(self, path: str, payload: dict, login: bool = False, timeout: float | None = None) -> dict:
         data = self._aes(json.dumps(payload))
-        resp = self._post(self.base + (self._stok or "") + "/" + path, {"sign": self._sign(len(data), login), "data": data})
+        resp = self._post(self.base + (self._stok or "") + "/" + path, {"sign": self._sign(len(data), login), "data": data},
+                          timeout)
         if "data" not in resp:
             if not login and resp.get("error_code") not in (None, 0):
                 raise SessionExpired(f"{path}: session rejected ({resp.get('error_code')})")
@@ -156,10 +182,11 @@ class DecoWeb:
             self._stok = None
 
     def read(self, path: str, params: dict | None = None) -> dict:
+        slow = path == "admin/client?form=client_list"
         payload = {"operation": "read"}
         if params:
             payload["params"] = params
-        return self._encrypted(path, payload)
+        return self._encrypted(path, payload, timeout=max(self.timeout, config.SLOW_READ_TIMEOUT) if slow else None)
 
     # ---------------------------------------------------------------- saved session
     def save(self, path=None):
@@ -170,7 +197,8 @@ class DecoWeb:
         tmp = path + ".tmp"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
             json.dump({"stok": self._stok, "sysauth": sysauth, "key": self._key.decode(), "iv": self._iv.decode(),
-                       "seq": self._seq, "sign_key": self._sign_key, "hash": self._hash}, f)
+                       "seq": self._seq, "sign_key": self._sign_key, "hash": self._hash,
+                       "https": self.base.startswith("https://")}, f)
         os.replace(tmp, path)
 
     def _session_path(self):
@@ -184,6 +212,8 @@ class DecoWeb:
             return False
         if s.get("hash") != self._hash:  # password changed since
             return False
+        if s.get("https") and self.base.startswith("http://"):  # don't offer the session over plain HTTP first
+            self.base = "https" + self.base.removeprefix("http")
         self._stok, self._seq, self._sign_key = s["stok"], s["seq"], s["sign_key"]
         self._key, self._iv = s["key"].encode(), s["iv"].encode()
         host = urllib.parse.urlparse(self.base.split("/cgi-bin")[0]).hostname

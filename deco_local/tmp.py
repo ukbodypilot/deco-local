@@ -35,7 +35,7 @@ from typing import Any
 
 import paramiko
 
-from . import busy
+from . import busy, config
 
 TMP_PORT = 20001
 TMP_LOCAL = ("127.0.0.1", 20002)
@@ -256,6 +256,9 @@ def _recv_tmp_packet(chan) -> bytes:
         return _recv_exact(chan, plen) if plen else b""
 
 
+SLOW_READS = {"client_list"}  # these wait at least config.SLOW_READ_TIMEOUT
+
+
 class DecoClient:
     """
     with DecoClient(host, email, password) as deco:
@@ -263,11 +266,11 @@ class DecoClient:
         deco.set("led_set", {...}, confirm=True)
     """
 
-    def __init__(self, host: str, email: str, password: str, timeout: float = 10.0):
+    def __init__(self, host: str, email: str, password: str, timeout: float | None = None):
         self.host = host
         self.email = email
         self.password = password
-        self.timeout = timeout
+        self.timeout = config.timeout(10.0) if timeout is None else timeout
         self._ssh: paramiko.Transport | None = None
         self._chan = None
         self._seq = 1
@@ -366,7 +369,13 @@ class DecoClient:
     def get(self, name: str, *, reveal_secrets: bool = False) -> Any:
         if name not in READ:
             raise KeyError(f"unknown read: {name}")
-        result = self._call(READ[name])
+        if name in SLOW_READS:
+            self._chan.settimeout(max(self.timeout, config.SLOW_READ_TIMEOUT))
+        try:
+            result = self._call(READ[name])
+        finally:
+            if name in SLOW_READS:
+                self._chan.settimeout(self.timeout)
         return result if reveal_secrets else redact(name, result)
 
     def raw(self, opcode: int, params: dict | None = None) -> Any:

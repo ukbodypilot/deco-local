@@ -33,11 +33,13 @@ Claude:  (mesh_overview) One node is: "Attic", an M5 hanging off "Hallway" over 
 ## Tested on
 
 - Deco **X55** (hardware 1.0, firmware 1.11.1) as the main router, with **M5** satellites.
+- Deco **X20** (hardware 3.0, firmware 1.4.0), two nodes: reads, reported by
+  [@alexoda](https://github.com/alexoda). It takes about 30 s to list its clients.
 - Deco **X10** (hardware 1.0, firmware 1.4.0), three nodes in router mode: reads and DHCP reservation
   writes, reported by [@hakunokina](https://github.com/hakunokina).
 
 The control port is on the *main* Deco only; it reports the whole mesh. Other Deco models very likely
-speak the same protocol (the app is the same), but those two are all we know of. If you try one, please open
+speak the same protocol (the app is the same), but those three are all we know of. If you try one, please open
 an issue with what worked.
 
 ## Credentials
@@ -53,6 +55,7 @@ the same password on app-managed Decos (`DECO_WEB_PASSWORD` if yours differs).
 | `DECO_PASSWORD` | TP-Link account password |
 | `DECO_WEB_PASSWORD` | optional, if the web interface password differs |
 | `DECO_MCP_READONLY` | `1` for a read-only MCP server |
+| `DECO_TIMEOUT` | optional; seconds to wait for each router reply (default 10 on the control port, 20 on the web interface; the client list always gets at least 60) |
 | `DECO_STATE_DIR` | optional; lockout state, the web session and the client-to-node map (default `~/.local/state/deco-local`) |
 
 ## Use it with Claude
